@@ -114,6 +114,9 @@
 
 #include <kunit/test.h>
 
+
+#include <linux/reboot.h>
+
 static int kernel_init(void *);
 
 /*
@@ -242,6 +245,14 @@ static int __init quiet_kernel(char *str)
 
 early_param("debug", debug_kernel);
 early_param("quiet", quiet_kernel);
+
+int boot_benchmark = 0;
+static int __init parse_boot_benchmark(char *str)
+{
+	boot_benchmark = 1;
+	return 0;
+}
+early_param("boot_benchmark", parse_boot_benchmark);
 
 static int __init loglevel(char *str)
 {
@@ -1497,6 +1508,25 @@ static int __ref kernel_init(void *unused)
 			return 0;
 		pr_err("Failed to execute %s (error %d)\n",
 		       ramdisk_execute_command, ret);
+	}
+
+	// opencca benchmark
+	if (boot_benchmark) {
+		uint64_t arg0 = 0x1337BABE;
+		int start = 0;
+		int is_board = 1;
+		asm volatile("mov x0, %0\n"
+					"mov x1, %1\n"
+					"mov x2, %2\n"
+					"smc #0\n"
+					:
+					: "r"(arg0), "r"(start), "r"(is_board) // Inputs
+					: "x0", "x1", "x2", "memory"   // Clobbers
+		);
+		asm volatile ("isb");
+		// crash the vm to stop benchmark
+		emergency_restart();
+		
 	}
 
 	/*

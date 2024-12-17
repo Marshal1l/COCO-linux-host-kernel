@@ -260,6 +260,62 @@ static void kvm_prepare_hypercall_exit(struct kvm_vcpu *vcpu, u32 func_id)
 	};
 }
 
+#define STR(s) #s
+#define CCA_MARKER(marker) __asm__ volatile("ISB\n MOV XZR, " STR(marker))
+#define CCA_MARKER_ITER_START CCA_MARKER(0x1001)
+#define CCA_MARKER_ITER_STOP CCA_MARKER(0x1002)
+void (*opencca_board_bench_start)(void) = NULL;
+void (*opencca_board_bench_stop)(void) = NULL;
+EXPORT_SYMBOL(opencca_board_bench_start);
+EXPORT_SYMBOL(opencca_board_bench_stop);
+
+inline static int opencca_bench(struct kvm_vcpu* vcpu)
+{
+    unsigned long x0 = vcpu_get_reg(vcpu, 0);
+    unsigned long x1 = vcpu_get_reg(vcpu, 1);
+    unsigned long x2 = vcpu_get_reg(vcpu, 2);
+    unsigned long is_board = x2 == 1;
+    
+	// pr_info("host: x0: %llx x1: %llx x2: %llx \n", x0, x1, x2);
+	/* x0: command */
+	/* x1: 1 -> start, 0 -> stop */
+	/* x2: 1 -> board, 0 -> fvp */
+
+    if (x0 == 0x1337BABE) {
+        // opencca bench
+
+        if (x1 == 1) {
+            // start bench
+            if (is_board) {
+                if (unlikely(opencca_board_bench_start == NULL)) {
+                    pr_info("opencca_board_bench_start not initialized!\n");
+                } else {
+                    opencca_board_bench_start();
+                }
+            } else {
+                CCA_MARKER_ITER_START;
+            }
+        } else if (x1 == 0) {
+            // stop bench
+            if (is_board) {
+                if (unlikely(opencca_board_bench_stop == NULL)) {
+                    pr_info("opencca_board_bench_stop not initialized!\n");
+                } else {
+                    opencca_board_bench_stop();
+                }
+            } else {
+                CCA_MARKER_ITER_STOP;
+            }
+        } else {
+            pr_info("unknown start/stop\n");
+        }
+
+        return 1;
+    }
+    return 0;
+}
+
+
 int kvm_smccc_call_handler(struct kvm_vcpu *vcpu)
 {
 	struct kvm_smccc_features *smccc_feat = &vcpu->kvm->arch.smccc_feat;
@@ -268,6 +324,12 @@ int kvm_smccc_call_handler(struct kvm_vcpu *vcpu)
 	u32 feature;
 	u8 action;
 	gpa_t gpa;
+	
+	{
+		if (opencca_bench(vcpu) == 1) {
+			goto out;
+		}
+	}
 
 	action = kvm_smccc_get_action(vcpu, func_id);
 	switch (action) {
